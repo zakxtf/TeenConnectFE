@@ -13,7 +13,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { useVerification } from "@/components/AgeVerificationDialog";
+import { useVerification } from "@/hooks/use-verification";
 
 const items = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
@@ -94,14 +94,18 @@ export function AppSidebar() {
             <div className="flex items-center gap-2 text-sidebar-foreground">
               <ShieldCheck className="h-4 w-4 text-sidebar-primary" />
               <span className="text-xs font-semibold">
-                {verification ? (verification.role === "employer" ? "Employer verified" : "ID verified") : "Verification pending"}
+                {verification?.isVerified
+                  ? (verification.role === "employer" ? "Employer verified" : "ID verified")
+                  : verification?.status === "pending_review"
+                    ? "Verification pending"
+                    : "Verification required"}
               </span>
             </div>
             <p className="mt-1 text-[11px] leading-snug text-sidebar-foreground/65">
               {verification
                 ? verification.role === "employer"
-                  ? `${verification.companyName} · ${verification.country}`
-                  : `${verification.tier === "minor-restricted" ? "Tier A · 14–15" : verification.tier === "minor-standard" ? "Tier B · 16–17" : "Tier C · 18–19"} · ${verification.country}`
+                  ? `${verification.country}`
+                  : `${verification.tier === "minor-restricted" ? "Tier A · 14–15" : verification.tier === "minor-standard" ? "Tier B · 16–17" : verification.tier === "young-adult" ? "Tier C · 18–19" : "Employee"} · ${verification.country}`
                 : "Complete identity check to unlock applications."}
             </p>
           </div>

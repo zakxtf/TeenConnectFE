@@ -7,8 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CheckCircle2, Send, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { applyToJob, type Job } from "@/lib/jobs";
-import { useVerification } from "@/components/AgeVerificationDialog";
+import type { Job } from "@/lib/jobs";
+import { useVerification } from "@/hooks/use-verification";
+import { useSubmitApplication } from "@/hooks/use-applications";
+import { ApiError } from "@/api/errors";
+import { toastApiError } from "@/lib/api-errors";
 
 export function ApplyDialog({
   job,
@@ -20,6 +23,7 @@ export function ApplyDialog({
   onOpenChange: (o: boolean) => void;
 }) {
   const { verification } = useVerification();
+  const submitApplication = useSubmitApplication();
   const [note, setNote] = useState("");
   const [availability, setAvailability] = useState("");
   const [agreeRules, setAgreeRules] = useState(false);
@@ -27,16 +31,35 @@ export function ApplyDialog({
 
   if (!job) return null;
 
+  const isVerified = !!verification?.isVerified;
   const tooYoung = verification?.age != null && verification.age < job.minAge;
   const needsGuardian = verification?.tier === "minor-restricted";
-  const canSubmit = !!verification && !tooYoung && agreeRules && availability.trim().length > 0;
+  const canSubmit = isVerified && !tooYoung && agreeRules && availability.trim().length > 0 && !submitApplication.isPending;
 
-  const handleSubmit = () => {
-    applyToJob(job.id);
-    setSubmitted(true);
-    toast.success(`Application sent to ${job.company}`, {
-      description: "You'll get a reply in Messages within 2 business days.",
-    });
+  const handleSubmit = async () => {
+    try {
+      await submitApplication.mutateAsync({
+        jobId: job.id,
+        availabilityText: availability.trim(),
+        note: note.trim() || undefined,
+        acceptedCommunityGuidelines: agreeRules,
+      });
+      setSubmitted(true);
+      toast.success(`Application sent to ${job.company}`, {
+        description: "You'll get a reply in Messages within 2 business days.",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.isConflict) {
+        toast.error("You've already applied to this job.");
+        setSubmitted(true);
+        return;
+      }
+      if (err instanceof ApiError && err.isForbidden) {
+        toast.error("Complete identity verification before applying.");
+        return;
+      }
+      toastApiError(err, "Could not submit application");
+    }
   };
 
   const handleClose = (o: boolean) => {
@@ -72,9 +95,11 @@ export function ApplyDialog({
               </DialogDescription>
             </DialogHeader>
 
-            {!verification && (
+            {!isVerified && (
               <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
-                Complete identity verification first to apply.
+                {verification?.status === "pending_review"
+                  ? "Your verification is under review. You'll be able to apply once approved."
+                  : "Complete identity verification first to apply."}
               </div>
             )}
 
@@ -98,6 +123,7 @@ export function ApplyDialog({
                   value={availability}
                   onChange={(e) => setAvailability(e.target.value)}
                   placeholder="e.g. Saturdays from Nov 2"
+                  maxLength={200}
                 />
               </div>
               <div className="space-y-1.5">
@@ -124,7 +150,7 @@ export function ApplyDialog({
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => handleClose(false)}>Cancel</Button>
               <Button onClick={handleSubmit} disabled={!canSubmit}>
-                <Send className="mr-2 h-4 w-4" />Send application
+                <Send className="mr-2 h-4 w-4" />{submitApplication.isPending ? "Sending…" : "Send application"}
               </Button>
             </DialogFooter>
 

@@ -14,6 +14,8 @@ import { LifeBuoy, Mail, MessageCircle, ShieldAlert, BookOpen, Send } from "luci
 import { useState } from "react";
 import { toast } from "sonner";
 import { CommunityGuidelinesPanel } from "@/components/CommunityGuidelinesPanel";
+import { createSupportTicket } from "@/api/services/support";
+import { toastApiError } from "@/lib/api-errors";
 
 export const Route = createFileRoute("/help")({
   component: Help,
@@ -57,14 +59,24 @@ function Help() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
 
-  const send = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+
+  const send = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !message.trim()) {
       toast.error("Add an email and a short message.");
       return;
     }
-    toast.success("Message sent", { description: "Our team replies within 1 business day." });
-    setMessage("");
+    setSending(true);
+    try {
+      await createSupportTicket({ topic, email, message: message.trim() });
+      toast.success("Message sent", { description: "Our team replies within 1 business day." });
+      setMessage("");
+    } catch (err) {
+      toastApiError(err, "Could not send message");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -146,7 +158,7 @@ function Help() {
                 <Label htmlFor="msg">Message</Label>
                 <Textarea id="msg" rows={5} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What's going on?" maxLength={1000} />
               </div>
-              <Button type="submit" className="w-full"><Send className="mr-2 h-4 w-4" />Send</Button>
+              <Button type="submit" className="w-full" disabled={sending}><Send className="mr-2 h-4 w-4" />{sending ? "Sending…" : "Send"}</Button>
               <p className="flex items-center justify-center gap-1.5 text-[10px] text-muted-foreground">
                 <Mail className="h-3 w-3" /> Or email safety@teenconnect.app
               </p>

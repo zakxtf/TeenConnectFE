@@ -5,38 +5,70 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ShieldCheck, RefreshCw, Mail, IdCard, Save } from "lucide-react";
-import { useVerification } from "@/components/AgeVerificationDialog";
-import { useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ShieldCheck, RefreshCw, Mail, Save } from "lucide-react";
+import { useVerification, openVerification } from "@/hooks/use-verification";
+import { useMyProfile, useUpdateProfile } from "@/hooks/use-profile";
+import { useAuth } from "@/hooks/use-auth";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { toastApiError } from "@/lib/api-errors";
 
 export const Route = createFileRoute("/profile")({
   component: Profile,
   head: () => ({ meta: [{ title: "Profile — TeenConnect" }] }),
 });
 
-function maskId(id: string) {
-  if (!id) return "—";
-  if (id.length <= 4) return id;
-  return "•".repeat(id.length - 4) + id.slice(-4);
-}
-
 function Profile() {
+  const { session } = useAuth();
   const { verification, reset } = useVerification();
-  const [displayName, setDisplayName] = useState(verification?.fullName ?? "");
+  const { data: profile, isLoading: loadingProfile } = useMyProfile();
+  const updateProfile = useUpdateProfile();
+
+  const [displayName, setDisplayName] = useState("");
   const [city, setCity] = useState("");
   const [bio, setBio] = useState("");
-  const initials = verification?.fullName?.split(" ").map(p => p[0]).slice(0, 2).join("").toUpperCase() ?? "TC";
 
-  const save = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (profile) {
+      setDisplayName(profile.fullName ?? "");
+      setCity(profile.city ?? "");
+      setBio(profile.bio ?? "");
+    } else if (verification?.fullName) {
+      setDisplayName(verification.fullName);
+    }
+  }, [profile, verification?.fullName]);
+
+  const nameForInitials = profile?.fullName ?? verification?.fullName ?? "TC";
+  const initials = nameForInitials.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (displayName.trim().length < 2) {
       toast.error("Display name is too short.");
       return;
     }
-    toast.success("Profile saved");
+    if (!session) {
+      toast.error("Log in to save your profile.");
+      return;
+    }
+    try {
+      await updateProfile.mutateAsync({
+        fullName: displayName.trim(),
+        city: city.trim() || undefined,
+        bio: bio.trim() || undefined,
+      });
+      toast.success("Profile saved");
+    } catch (err) {
+      toastApiError(err, "Could not save profile");
+    }
   };
 
+  const verificationStatusLabel =
+    verification?.status === "approved" ? "Approved"
+    : verification?.status === "pending_review" ? "Pending review"
+    : verification?.status === "rejected" ? "Rejected"
+    : "Not submitted";
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-8 md:px-8 md:py-10">
@@ -52,14 +84,18 @@ function Profile() {
           </div>
           <div className="flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-xl font-semibold tracking-tight">{verification?.fullName ?? "Unverified user"}</h2>
-              {verification && (
+              <h2 className="font-display text-xl font-semibold tracking-tight">
+                {profile?.fullName ?? verification?.fullName ?? "Unverified user"}
+              </h2>
+              {verification?.isVerified && (
                 <Badge variant="outline" className="rounded-full border-success/30 bg-success/10 px-2.5 py-0.5 font-normal text-success">
                   <ShieldCheck className="mr-1 h-3 w-3" />ID verified
                 </Badge>
               )}
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">Keep your information up to date so employers can match you accurately.</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {profile?.email ?? "Keep your information up to date so employers can match you accurately."}
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -68,15 +104,24 @@ function Profile() {
         <Card className="rounded-lg border-border shadow-card">
           <CardContent className="space-y-4 p-6">
             <h3 className="font-display text-base font-semibold tracking-tight">Public details</h3>
-            <form onSubmit={save} className="space-y-4">
-              <div className="space-y-1.5"><Label>Display name</Label><Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alex Rivera" /></div>
-              <div className="space-y-1.5"><Label>City</Label><Input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Portland, OR" /></div>
-              <div className="space-y-1.5"><Label>Short bio</Label><Textarea rows={4} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="A sentence or two about your interests, skills, and what you're hoping to learn." maxLength={500} /></div>
-              <Button type="submit" className="w-full"><Save className="mr-2 h-4 w-4" />Save changes</Button>
-            </form>
+            {loadingProfile && session ? (
+              <div className="space-y-3">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+            ) : (
+              <form onSubmit={save} className="space-y-4">
+                <div className="space-y-1.5"><Label>Display name</Label><Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alex Rivera" /></div>
+                <div className="space-y-1.5"><Label>City</Label><Input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Portland, OR" maxLength={100} /></div>
+                <div className="space-y-1.5"><Label>Short bio</Label><Textarea rows={4} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="A sentence or two about your interests, skills, and what you're hoping to learn." maxLength={500} /></div>
+                <Button type="submit" className="w-full" disabled={!session || updateProfile.isPending}>
+                  <Save className="mr-2 h-4 w-4" />{updateProfile.isPending ? "Saving…" : "Save changes"}
+                </Button>
+              </form>
+            )}
           </CardContent>
         </Card>
-
 
         <Card className="rounded-lg border-border shadow-card">
           <CardContent className="space-y-4 p-6">
@@ -89,16 +134,35 @@ function Profile() {
               <>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 rounded-md border border-border bg-muted/30 p-4 text-sm">
                   <dt className="text-muted-foreground">Status</dt>
-                  <dd><Badge variant="outline" className="rounded-sm border-success/30 bg-success/10 px-1.5 py-0 text-[10px] text-success">Approved</Badge></dd>
+                  <dd>
+                    <Badge
+                      variant="outline"
+                      className={`rounded-sm px-1.5 py-0 text-[10px] ${
+                        verification.isVerified
+                          ? "border-success/30 bg-success/10 text-success"
+                          : verification.status === "pending_review"
+                            ? "border-warning/30 bg-warning/10 text-warning"
+                            : "border-destructive/30 bg-destructive/10 text-destructive"
+                      }`}
+                    >
+                      {verificationStatusLabel}
+                    </Badge>
+                  </dd>
 
                   <dt className="text-muted-foreground">Tier</dt>
-                  <dd className="font-medium">{verification.tier === "minor-restricted" ? "Tier A · 14–15" : verification.tier === "minor-standard" ? "Tier B · 16–17" : verification.tier === "young-adult" ? "Tier C · 18–19" : "Employer"}</dd>
+                  <dd className="font-medium">
+                    {verification.tier === "minor-restricted" ? "Tier A · 14–15"
+                      : verification.tier === "minor-standard" ? "Tier B · 16–17"
+                      : verification.tier === "young-adult" ? "Tier C · 18–19"
+                      : verification.role === "employer" ? "Employer"
+                      : "—"}
+                  </dd>
 
                   <dt className="text-muted-foreground">Age</dt>
                   <dd className="font-medium">{verification.age ?? "—"}</dd>
 
-                  <dt className="text-muted-foreground flex items-center gap-1"><IdCard className="h-3.5 w-3.5" />ID</dt>
-                  <dd className="font-mono text-xs">{verification.country} · {maskId(verification.idNumber)}</dd>
+                  <dt className="text-muted-foreground">Country</dt>
+                  <dd className="font-medium">{verification.country}</dd>
 
                   {verification.guardianEmail && (
                     <>
@@ -107,27 +171,21 @@ function Profile() {
                     </>
                   )}
 
-                  <dt className="text-muted-foreground">Verified on</dt>
-                  <dd className="text-xs">{new Date(verification.verifiedAt).toLocaleDateString()}</dd>
+                  {verification.verifiedAt && (
+                    <>
+                      <dt className="text-muted-foreground">Verified on</dt>
+                      <dd className="text-xs">{new Date(verification.verifiedAt).toLocaleDateString()}</dd>
+                    </>
+                  )}
                 </dl>
 
-                {verification.selfiePreview && (
-                  <div className="flex items-center gap-3 rounded-md border border-border bg-muted/30 p-3">
-                    <img src={verification.selfiePreview} alt="Verification selfie" className="h-14 w-14 rounded-md object-cover" />
-                    <div className="text-xs text-muted-foreground">
-                      <p className="font-medium text-foreground">Selfie on file</p>
-                      <p>Only visible to moderators reviewing your account.</p>
-                    </div>
-                  </div>
-                )}
-
-                <Button variant="outline" onClick={reset} className="w-full">
+                <Button variant="outline" onClick={() => { reset(); openVerification(); }} className="w-full">
                   <RefreshCw className="mr-2 h-4 w-4" />Re-run verification
                 </Button>
               </>
             ) : (
               <p className="rounded-md border border-dashed border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-                Not verified yet. The dialog will appear automatically.
+                Not verified yet. The dialog will appear automatically, or you can start verification from the header.
               </p>
             )}
           </CardContent>

@@ -12,7 +12,9 @@ import {
 import appCss from "../styles.css?url";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { AgeVerificationDialog, useVerification, resetVerification } from "@/components/AgeVerificationDialog";
+import { AgeVerificationDialog } from "@/components/AgeVerificationDialog";
+import { ApiAuthProvider } from "@/components/ApiAuthProvider";
+import { useVerification, resetVerification } from "@/hooks/use-verification";
 import { Toaster } from "@/components/ui/sonner";
 import { Bell, Search, ShieldCheck, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -112,7 +114,7 @@ function HeaderBar() {
         <Input placeholder="Search jobs, employers, skills" className="h-9 rounded-md border-transparent bg-muted pl-9 text-sm focus-visible:border-input focus-visible:bg-background" />
       </div>
       <div className="ml-auto flex items-center gap-2">
-        {showIdentity && verification && (
+        {showIdentity && verification?.isVerified && (
           <span className="hidden items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success sm:inline-flex">
             <ShieldCheck className="h-3 w-3" /> Verified
           </span>
@@ -120,7 +122,7 @@ function HeaderBar() {
 
         {user ? (
           <>
-            {!verification && (
+            {!verification?.isVerified && (
               <Button size="sm" variant="outline" onClick={requestOpen} className="h-8 gap-1.5 px-3 text-xs">
                 <ShieldCheck className="h-3.5 w-3.5" /> Verify
               </Button>
@@ -160,6 +162,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
+      <ApiAuthProvider>
       <SidebarProvider>
         <div className="flex min-h-screen w-full bg-background">
           <AppSidebar />
@@ -173,6 +176,7 @@ function RootComponent() {
         <AgeVerificationDialog />
         <Toaster />
       </SidebarProvider>
+      </ApiAuthProvider>
     </QueryClientProvider>
   );
 }

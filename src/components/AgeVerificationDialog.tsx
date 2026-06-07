@@ -7,31 +7,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ShieldCheck, AlertTriangle, CheckCircle2, Upload, Lock, ArrowRight, ArrowLeft, GraduationCap, Building2 } from "lucide-react";
 import { COUNTRIES } from "@/lib/countries";
 import { CommunityGuidelinesPanel } from "@/components/CommunityGuidelinesPanel";
-
-const STORAGE_KEY = "teenconnect.verification.v3";
-
-export type AccountRole = "employee" | "employer";
-
-export type Verification = {
-  role: AccountRole;
-  fullName: string;
-  country: string; // ISO code
-  idNumber: string;
-  selfiePreview: string;
-  verifiedAt: string;
-  // employee-only
-  dob?: string;
-  age?: number;
-  tier?: "minor-restricted" | "minor-standard" | "young-adult";
-  guardianName?: string;
-  guardianEmail?: string;
-  guardianConsent?: boolean;
-  // employer-only
-  companyName?: string;
-  companyRole?: string;
-  workEmail?: string;
-  businessRegNumber?: string;
-};
+import {
+  DISMISS_KEY,
+  OPEN_EVENT,
+  useVerification,
+} from "@/hooks/use-verification";
+import { toastApiError } from "@/lib/api-errors";
+import { toast } from "sonner";
 
 function calcAge(dob: string): number {
   if (!dob) return 0;
@@ -48,74 +30,12 @@ function validIdFormat(id: string) {
   return /^[A-Z0-9]{6,14}$/.test(id.toUpperCase().replace(/[\s-]/g, ""));
 }
 
-const DISMISS_KEY = "teenconnect.verification.dismissed";
-const OPEN_EVENT = "teenconnect:open-verification";
-
-export function openVerification() {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_EVENT));
-}
-
-// Fields that are sensitive PII and MUST NOT be persisted to localStorage in this prototype.
-// Without a backend we cannot encrypt these at rest, and localStorage is readable by any script
-// on the origin (XSS, browser extensions). We keep them only in in-memory React state for the
-// current session and drop them on reload. In production these would be handled by a server-side
-// verification pipeline and never touch the browser's persistent storage.
-const PII_FIELDS = [
-  "idNumber",
-  "selfiePreview",
-  "dob",
-  "guardianName",
-  "guardianEmail",
-  "businessRegNumber",
-  "workEmail",
-] as const;
-
-function stripPII(v: Verification): Verification {
-  const clone: Record<string, unknown> = { ...v };
-  for (const k of PII_FIELDS) delete clone[k];
-  return clone as unknown as Verification;
-}
-
-const RESET_EVENT = "teenconnect:reset-verification";
-
-export function resetVerification() {
-  if (typeof window === "undefined") return;
-  try { localStorage.removeItem(STORAGE_KEY); } catch {}
-  try { sessionStorage.removeItem(DISMISS_KEY); } catch {}
-  window.dispatchEvent(new Event(RESET_EVENT));
-}
-
-export function useVerification() {
-  const [v, setV] = useState<Verification | null>(null);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) setV(JSON.parse(raw));
-    } catch {}
-    const onReset = () => setV(null);
-    window.addEventListener(RESET_EVENT, onReset);
-    return () => window.removeEventListener(RESET_EVENT, onReset);
-  }, []);
-  return {
-    verification: v,
-    requestOpen: openVerification,
-    save: (data: Verification) => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(stripPII(data)));
-      setV(data);
-    },
-    reset: resetVerification,
-  };
-}
-
-
-
 export function AgeVerificationDialog() {
-  const { verification, save } = useVerification();
+  const { verification, submitVerification, isSubmitting } = useVerification();
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState(0); // 0 = pick role
-  const [role, setRole] = useState<AccountRole | null>(null);
+  const [step, setStep] = useState(0);
+  const [role, setRole] = useState<"employee" | "employer" | null>(null);
 
-  // shared
   const [fullName, setFullName] = useState("");
   const [country, setCountry] = useState("US");
   const [idNumber, setIdNumber] = useState("");
@@ -124,13 +44,11 @@ export function AgeVerificationDialog() {
   const [agreeGuidelines, setAgreeGuidelines] = useState(false);
   const [scrolledGuidelines, setScrolledGuidelines] = useState(false);
 
-  // employee
   const [dob, setDob] = useState("");
   const [guardianName, setGuardianName] = useState("");
   const [guardianEmail, setGuardianEmail] = useState("");
   const [consent, setConsent] = useState(false);
 
-  // employer
   const [companyName, setCompanyName] = useState("");
   const [companyRole, setCompanyRole] = useState("");
   const [workEmail, setWorkEmail] = useState("");
@@ -139,12 +57,14 @@ export function AgeVerificationDialog() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!verification) {
+    if (!verification?.isVerified && verification?.status !== "pending_review") {
       try {
         if (!sessionStorage.getItem(DISMISS_KEY)) setOpen(true);
-      } catch { setOpen(true); }
+      } catch {
+        setOpen(true);
+      }
     }
-  }, [verification]);
+  }, [verification?.isVerified, verification?.status]);
 
   useEffect(() => {
     const handler = () => setOpen(true);
@@ -153,22 +73,23 @@ export function AgeVerificationDialog() {
   }, []);
 
   const dismiss = () => {
-    try { sessionStorage.setItem(DISMISS_KEY, "1"); } catch {}
+    try {
+      sessionStorage.setItem(DISMISS_KEY, "1");
+    } catch {
+      /* ignore */
+    }
     setOpen(false);
   };
-
 
   const age = calcAge(dob);
   const tooYoung = !!dob && age < 14;
   const tooOld = !!dob && age > 19;
   const needsGuardian = role === "employee" && age >= 14 && age < 16;
 
-  // Employee validity
   const empStep1Valid = fullName.trim().length >= 2 && !!dob && !tooYoung && !tooOld;
   const empStep2Valid = validIdFormat(idNumber) && !!selfie && !!country;
   const empStep3Valid = agree && agreeGuidelines && (!needsGuardian || (consent && guardianName.trim().length >= 2 && /.+@.+\..+/.test(guardianEmail)));
 
-  // Employer validity
   const empr1Valid = fullName.trim().length >= 2 && companyName.trim().length >= 2 && companyRole.trim().length >= 2 && /.+@.+\..+/.test(workEmail);
   const empr2Valid = validIdFormat(idNumber) && !!selfie && !!country && businessRegNumber.trim().length >= 4;
   const empr3Valid = agree && agreeGuidelines;
@@ -181,41 +102,33 @@ export function AgeVerificationDialog() {
     reader.readAsDataURL(f);
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!role) return;
-    if (role === "employee") {
-      if (!(empStep1Valid && empStep2Valid && empStep3Valid)) return;
-      const tier: Verification["tier"] = age < 16 ? "minor-restricted" : age < 18 ? "minor-standard" : "young-adult";
-      save({
-        role: "employee",
+    if (role === "employee" && !(empStep1Valid && empStep2Valid && empStep3Valid)) return;
+    if (role === "employer" && !(empr1Valid && empr2Valid && empr3Valid)) return;
+
+    try {
+      await submitVerification({
+        role,
         fullName: fullName.trim(),
         country,
+        idType: role === "employer" ? "national_id" : "student_id",
         idNumber: idNumber.toUpperCase().replace(/[\s-]/g, ""),
-        selfiePreview: selfie,
-        verifiedAt: new Date().toISOString(),
-        dob,
-        age,
-        tier,
+        dob: role === "employee" ? dob : undefined,
         guardianName: needsGuardian ? guardianName.trim() : undefined,
         guardianEmail: needsGuardian ? guardianEmail : undefined,
+        guardianRelationship: needsGuardian ? "parent" : undefined,
         guardianConsent: needsGuardian ? consent : undefined,
+        selfieImageUrl: selfie,
+        idDocumentImageUrl: selfie,
       });
-    } else {
-      if (!(empr1Valid && empr2Valid && empr3Valid)) return;
-      save({
-        role: "employer",
-        fullName: fullName.trim(),
-        country,
-        idNumber: idNumber.toUpperCase().replace(/[\s-]/g, ""),
-        selfiePreview: selfie,
-        verifiedAt: new Date().toISOString(),
-        companyName: companyName.trim(),
-        companyRole: companyRole.trim(),
-        workEmail: workEmail.trim(),
-        businessRegNumber: businessRegNumber.trim(),
+      toast.success("Verification submitted", {
+        description: "A moderator will review your documents within 1 business day.",
       });
+      setOpen(false);
+    } catch (err) {
+      toastApiError(err, "Could not submit verification");
     }
-    setOpen(false);
   };
 
   const totalSteps = 3;
@@ -246,7 +159,12 @@ export function AgeVerificationDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        {/* Step 0: role */}
+        {verification?.status === "pending_review" && step === 0 && (
+          <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
+            Your verification is under review. You can browse jobs while you wait.
+          </div>
+        )}
+
         {step === 0 && (
           <div className="grid gap-3 py-2 sm:grid-cols-2">
             {[
@@ -270,7 +188,6 @@ export function AgeVerificationDialog() {
           </div>
         )}
 
-        {/* Stepper */}
         {step > 0 && (
           <div className="my-2 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             {stepLabels.map((label, i) => {
@@ -290,7 +207,6 @@ export function AgeVerificationDialog() {
           </div>
         )}
 
-        {/* ---- EMPLOYEE FLOW ---- */}
         {role === "employee" && step === 1 && (
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -324,7 +240,6 @@ export function AgeVerificationDialog() {
           </div>
         )}
 
-        {/* ---- EMPLOYER FLOW Step 1 ---- */}
         {role === "employer" && step === 1 && (
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -349,7 +264,6 @@ export function AgeVerificationDialog() {
           </div>
         )}
 
-        {/* ---- Step 2 — verification (both roles share most fields) ---- */}
         {step === 2 && role && (
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -396,7 +310,7 @@ export function AgeVerificationDialog() {
                   <div className="flex-1 text-sm">
                     <p className="font-medium text-foreground">Image attached</p>
                     <p className="text-xs text-muted-foreground">Make sure your face and ID are both clearly visible.</p>
-                    <button onClick={() => setSelfie("")} className="mt-1 text-xs text-primary underline">Replace</button>
+                    <button type="button" onClick={() => setSelfie("")} className="mt-1 text-xs text-primary underline">Replace</button>
                   </div>
                 </div>
               ) : (
@@ -414,12 +328,11 @@ export function AgeVerificationDialog() {
 
             <div className="flex items-start gap-2 rounded-md border bg-accent/40 p-3 text-xs text-muted-foreground">
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>Your ID number and selfie stay on this device for the prototype. In production they are encrypted and reviewed by a trained moderator.</span>
+              <span>Your ID is encrypted and reviewed by a trained moderator. Images are sent securely to our verification service.</span>
             </div>
           </div>
         )}
 
-        {/* ---- Step 3 — consent ---- */}
         {step === 3 && role && (
           <div className="space-y-4 py-2">
             {needsGuardian && (
@@ -489,7 +402,6 @@ export function AgeVerificationDialog() {
           </div>
         )}
 
-
         <DialogFooter className="gap-2 sm:justify-between">
           {step > 0 ? (
             <Button variant="outline" onClick={() => setStep(step - 1)}>
@@ -508,8 +420,8 @@ export function AgeVerificationDialog() {
               Continue<ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           ) : (
-            <Button onClick={submit} disabled={!canSubmit}>
-              <CheckCircle2 className="mr-2 h-4 w-4" />Verify & Enter
+            <Button onClick={submit} disabled={!canSubmit || isSubmitting}>
+              <CheckCircle2 className="mr-2 h-4 w-4" />{isSubmitting ? "Submitting…" : "Verify & Enter"}
             </Button>
           )}
         </DialogFooter>

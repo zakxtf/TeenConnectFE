@@ -12,6 +12,7 @@ import {
   OPEN_EVENT,
   useVerification,
 } from "@/hooks/use-verification";
+import { uploadVerificationImage } from "@/api/services/uploads";
 import { toastApiError } from "@/lib/api-errors";
 import { toast } from "sonner";
 
@@ -39,7 +40,8 @@ export function AgeVerificationDialog() {
   const [fullName, setFullName] = useState("");
   const [country, setCountry] = useState("US");
   const [idNumber, setIdNumber] = useState("");
-  const [selfie, setSelfie] = useState<string>("");
+  const [selfieFile, setSelfieFile] = useState<File | null>(null);
+  const [selfiePreview, setSelfiePreview] = useState("");
   const [agree, setAgree] = useState(false);
   const [agreeGuidelines, setAgreeGuidelines] = useState(false);
   const [scrolledGuidelines, setScrolledGuidelines] = useState(false);
@@ -87,19 +89,22 @@ export function AgeVerificationDialog() {
   const needsGuardian = role === "employee" && age >= 14 && age < 16;
 
   const empStep1Valid = fullName.trim().length >= 2 && !!dob && !tooYoung && !tooOld;
-  const empStep2Valid = validIdFormat(idNumber) && !!selfie && !!country;
+  const empStep2Valid = validIdFormat(idNumber) && !!selfieFile && !!country;
   const empStep3Valid = agree && agreeGuidelines && (!needsGuardian || (consent && guardianName.trim().length >= 2 && /.+@.+\..+/.test(guardianEmail)));
 
   const empr1Valid = fullName.trim().length >= 2 && companyName.trim().length >= 2 && companyRole.trim().length >= 2 && /.+@.+\..+/.test(workEmail);
-  const empr2Valid = validIdFormat(idNumber) && !!selfie && !!country && businessRegNumber.trim().length >= 4;
+  const empr2Valid = validIdFormat(idNumber) && !!selfieFile && !!country && businessRegNumber.trim().length >= 4;
   const empr3Valid = agree && agreeGuidelines;
 
   const handleFile = (f?: File | null) => {
     if (!f) return;
-    if (f.size > 4 * 1024 * 1024) return;
-    const reader = new FileReader();
-    reader.onload = () => setSelfie(String(reader.result));
-    reader.readAsDataURL(f);
+    if (f.size > 4 * 1024 * 1024) {
+      toast.error("Image must be 4 MB or smaller.");
+      return;
+    }
+    if (selfiePreview) URL.revokeObjectURL(selfiePreview);
+    setSelfieFile(f);
+    setSelfiePreview(URL.createObjectURL(f));
   };
 
   const submit = async () => {
@@ -107,7 +112,14 @@ export function AgeVerificationDialog() {
     if (role === "employee" && !(empStep1Valid && empStep2Valid && empStep3Valid)) return;
     if (role === "employer" && !(empr1Valid && empr2Valid && empr3Valid)) return;
 
+    if (!selfieFile) return;
+
     try {
+      const [selfieUpload, idUpload] = await Promise.all([
+        uploadVerificationImage(selfieFile, "selfie"),
+        uploadVerificationImage(selfieFile, "id_document"),
+      ]);
+
       await submitVerification({
         role,
         fullName: fullName.trim(),
@@ -119,8 +131,12 @@ export function AgeVerificationDialog() {
         guardianEmail: needsGuardian ? guardianEmail : undefined,
         guardianRelationship: needsGuardian ? "parent" : undefined,
         guardianConsent: needsGuardian ? consent : undefined,
-        selfieImageUrl: selfie,
-        idDocumentImageUrl: selfie,
+        selfieImageUrl: selfieUpload.url,
+        idDocumentImageUrl: idUpload.url,
+        companyName: role === "employer" ? companyName.trim() : undefined,
+        companyRole: role === "employer" ? companyRole.trim() : undefined,
+        workEmail: role === "employer" ? workEmail.trim() : undefined,
+        businessRegNumber: role === "employer" ? businessRegNumber.trim() : undefined,
       });
       toast.success("Verification submitted", {
         description: "A moderator will review your documents within 1 business day.",
@@ -304,13 +320,23 @@ export function AgeVerificationDialog() {
             <div className="space-y-2">
               <Label>Selfie holding your ID</Label>
               <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => handleFile(e.target.files?.[0])} />
-              {selfie ? (
+              {selfiePreview ? (
                 <div className="flex items-center gap-3 rounded-md border bg-muted/40 p-3">
-                  <img src={selfie} alt="Verification selfie preview" className="h-20 w-20 rounded-md object-cover" />
+                  <img src={selfiePreview} alt="Verification selfie preview" className="h-20 w-20 rounded-md object-cover" />
                   <div className="flex-1 text-sm">
                     <p className="font-medium text-foreground">Image attached</p>
                     <p className="text-xs text-muted-foreground">Make sure your face and ID are both clearly visible.</p>
-                    <button type="button" onClick={() => setSelfie("")} className="mt-1 text-xs text-primary underline">Replace</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selfiePreview) URL.revokeObjectURL(selfiePreview);
+                        setSelfieFile(null);
+                        setSelfiePreview("");
+                      }}
+                      className="mt-1 text-xs text-primary underline"
+                    >
+                      Replace
+                    </button>
                   </div>
                 </div>
               ) : (

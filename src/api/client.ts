@@ -137,7 +137,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
         if (!res.ok) {
           const errBody = json && typeof json === "object" ? (json as ApiErrorBody) : undefined;
-          const error = new ApiError(errBody?.message ?? res.statusText || "Request failed", {
+          const error = new ApiError(errBody?.message ?? (res.statusText || "Request failed"), {
             status: res.status,
             errorCode: mapStatusToErrorCode(res.status, errBody),
             details: errBody?.details,

@@ -1,7 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useState, type FormEvent } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useAuth } from "@/hooks/use-auth";
+import { googleOAuth } from "@/api/services/auth";
+import { uploadVerificationImage } from "@/api/services/uploads";
+import { buildGoogleAuthUrl, clearOAuthCallbackParams, parseOAuthCallback } from "@/lib/google-oauth";
+import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,6 +40,7 @@ const validIdFormat = (id: string) => /^[A-Z0-9]{6,14}$/.test(id.toUpperCase().r
 
 function SignupPage() {
   const navigate = useNavigate();
+  const { register } = useAuth();
   const [role, setRole] = useState<Role | null>(null);
 
   // shared
@@ -50,8 +54,10 @@ function SignupPage() {
   const [country, setCountry] = useState("US");
   const [idType, setIdType] = useState<"passport" | "national_id" | "student_id" | "drivers_license">("national_id");
   const [idNumber, setIdNumber] = useState("");
-  const [idDocument, setIdDocument] = useState<string>(""); // photo of ID
-  const [selfie, setSelfie] = useState<string>("");          // selfie holding ID
+  const [idDocument, setIdDocument] = useState<string>("");
+  const [idDocumentFile, setIdDocumentFile] = useState<File | null>(null);
+  const [selfie, setSelfie] = useState<string>("");
+  const [selfieFile, setSelfieFile] = useState<File | null>(null);
   const idFileRef = useRef<HTMLInputElement>(null);
   const selfieFileRef = useRef<HTMLInputElement>(null);
 
@@ -104,74 +110,116 @@ function SignupPage() {
     agree &&
     (role === "employee" ? employeeValid : role === "employer" ? employerValid : false);
 
-  const handleFile = (setter: (s: string) => void) => (f?: File | null) => {
-    if (!f) return;
-    if (f.size > 4 * 1024 * 1024) return toast.error("File must be under 4 MB");
-    const reader = new FileReader();
-    reader.onload = () => setter(String(reader.result));
-    reader.readAsDataURL(f);
-  };
+  const handleFile =
+    (previewSetter: (s: string) => void, fileSetter: (f: File | null) => void) =>
+    (f?: File | null) => {
+      if (!f) return;
+      if (f.size > 4 * 1024 * 1024) return toast.error("File must be under 4 MB");
+      fileSetter(f);
+      const reader = new FileReader();
+      reader.onload = () => previewSetter(String(reader.result));
+      reader.readAsDataURL(f);
+    };
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!role || !formValid) return;
+    if (!role || !formValid || !idDocumentFile || !selfieFile) return;
     setLoading(true);
-    const idVerification = {
-      country,
-      id_type: idType,
-      id_number_last4: idNumber.toUpperCase().replace(/[\s-]/g, "").slice(-4),
-      submitted_at: new Date().toISOString(),
-      status: "pending_review" as const,
-    };
-    const meta =
-      role === "employee"
-        ? {
-            full_name: fullName,
-            role,
-            dob,
-            age,
-            id_verification: idVerification,
-            guardian: needsGuardian
-              ? {
-                  name: guardianName,
-                  relationship: guardianRelationship,
-                  email: guardianEmail,
-                  phone: guardianPhone,
-                  consent_given_at: new Date().toISOString(),
-                  status: "pending_email_confirmation" as const,
-                }
-              : null,
-          }
-        : {
-            full_name: fullName,
-            role,
-            company_name: companyName,
-            company_role: companyRole,
-            business_reg_number: businessRegNumber,
-            id_verification: idVerification,
-          };
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { emailRedirectTo: `${window.location.origin}/`, data: meta },
-    });
-    setLoading(false);
-    if (error) return toast.error(error.message);
-    toast.success(
-      role === "employee" && needsGuardian
-        ? "Account created. We've emailed your parent/guardian to confirm consent before you can apply."
-        : "Account created. Your ID is queued for review — most are approved within 24 hours."
-    );
-    navigate({ to: "/" });
+    try {
+      await register({
+        email,
+        password,
+        fullName: fullName.trim(),
+        role,
+        acceptedTerms: agree,
+        dob: role === "employee" ? dob : undefined,
+        country,
+        idType,
+        idNumber: idNumber.toUpperCase().replace(/[\s-]/g, ""),
+        guardianName: needsGuardian ? guardianName : undefined,
+        guardianEmail: needsGuardian ? guardianEmail : undefined,
+        guardianPhone: needsGuardian ? guardianPhone : undefined,
+        guardianRelationship: needsGuardian ? guardianRelationship : undefined,
+        guardianConsent: needsGuardian ? guardianConsent : undefined,
+        companyName: role === "employer" ? companyName : undefined,
+        companyRole: role === "employer" ? companyRole : undefined,
+        workEmail: role === "employer" ? email : undefined,
+        businessRegNumber: role === "employer" ? businessRegNumber : undefined,
+      });
+
+      const [selfieUpload, idUpload] = await Promise.all([
+        uploadVerificationImage(selfieFile, "selfie"),
+        uploadVerificationImage(idDocumentFile, "id_document"),
+      ]);
+
+      const { submitVerificationRequest } = await import("@/api/services/verification");
+      await submitVerificationRequest({
+        role,
+        fullName: fullName.trim(),
+        country,
+        idType,
+        idNumber: idNumber.toUpperCase().replace(/[\s-]/g, ""),
+        dob: role === "employee" ? dob : undefined,
+        selfieImageUrl: selfieUpload.url,
+        idDocumentImageUrl: idUpload.url,
+        guardianName: needsGuardian ? guardianName : undefined,
+        guardianEmail: needsGuardian ? guardianEmail : undefined,
+        guardianPhone: needsGuardian ? guardianPhone : undefined,
+        guardianRelationship: needsGuardian ? guardianRelationship : undefined,
+        guardianConsent: needsGuardian ? guardianConsent : undefined,
+        companyName: role === "employer" ? companyName : undefined,
+        companyRole: role === "employer" ? companyRole : undefined,
+        workEmail: role === "employer" ? email : undefined,
+        businessRegNumber: role === "employer" ? businessRegNumber : undefined,
+      });
+
+      toast.success(
+        role === "employee" && needsGuardian
+          ? "Account created. We've emailed your parent/guardian to confirm consent before you can apply."
+          : "Account created. Your ID is queued for review — most are approved within 24 hours."
+      );
+      navigate({ to: "/" });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Sign up failed");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const onGoogle = async () => {
+  const onGoogle = () => {
     if (!role) return toast.error("Pick an account type first");
-    const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-    if (result.error) return toast.error("Google sign-up failed");
-    if (result.redirected) return;
-    navigate({ to: "/" });
+    const url = buildGoogleAuthUrl(
+      window.location.origin + "/signup",
+      role,
+    );
+    if (!url) return toast.error("Google sign-in is not configured");
+    window.location.href = url;
   };
+
+  useEffect(() => {
+    const { code, state } = parseOAuthCallback();
+    if (!code) return;
+
+    const oauthRole = state === "employee" || state === "employer" ? state : role ?? undefined;
+    if (!oauthRole) {
+      toast.error("Pick an account type before continuing with Google");
+      clearOAuthCallbackParams();
+      return;
+    }
+
+    setLoading(true);
+    googleOAuth({ code, redirectUri: window.location.origin + "/signup", role: oauthRole })
+      .then(() => {
+        clearOAuthCallbackParams();
+        toast.success("Account created with Google");
+        navigate({ to: "/" });
+      })
+      .catch((err) => {
+        clearOAuthCallbackParams();
+        toast.error(err instanceof ApiError ? err.message : "Google sign-up failed");
+      })
+      .finally(() => setLoading(false));
+  }, [navigate, role]);
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-lg flex-col justify-center px-4 py-10">
@@ -329,11 +377,11 @@ function SignupPage() {
               {/* ID document upload */}
               <div className="space-y-1.5">
                 <Label>Photo of your ID</Label>
-                <input ref={idFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleFile(setIdDocument)(e.target.files?.[0])} />
+                <input ref={idFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleFile(setIdDocument, setIdDocumentFile)(e.target.files?.[0])} />
                 {idDocument ? (
                   <div className="flex items-center gap-3 rounded-md border bg-background p-2">
                     <img src={idDocument} alt="ID preview" className="h-14 w-20 rounded object-cover" />
-                    <button type="button" onClick={() => setIdDocument("")} className="text-xs text-primary underline">Replace</button>
+                    <button type="button" onClick={() => { setIdDocument(""); setIdDocumentFile(null); }} className="text-xs text-primary underline">Replace</button>
                   </div>
                 ) : (
                   <button type="button" onClick={() => idFileRef.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-input bg-background px-3 py-4 text-xs text-muted-foreground hover:border-primary hover:text-foreground">
@@ -345,11 +393,11 @@ function SignupPage() {
               {/* Selfie */}
               <div className="space-y-1.5">
                 <Label>Selfie holding your ID</Label>
-                <input ref={selfieFileRef} type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => handleFile(setSelfie)(e.target.files?.[0])} />
+                <input ref={selfieFileRef} type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => handleFile(setSelfie, setSelfieFile)(e.target.files?.[0])} />
                 {selfie ? (
                   <div className="flex items-center gap-3 rounded-md border bg-background p-2">
                     <img src={selfie} alt="Selfie preview" className="h-14 w-14 rounded object-cover" />
-                    <button type="button" onClick={() => setSelfie("")} className="text-xs text-primary underline">Replace</button>
+                    <button type="button" onClick={() => { setSelfie(""); setSelfieFile(null); }} className="text-xs text-primary underline">Replace</button>
                   </div>
                 ) : (
                   <button type="button" onClick={() => selfieFileRef.current?.click()} className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-input bg-background px-3 py-4 text-xs text-muted-foreground hover:border-primary hover:text-foreground">

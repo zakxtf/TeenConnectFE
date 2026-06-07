@@ -100,8 +100,8 @@ function HeaderBar() {
 
   const showIdentity = !!user;
   const initials = showIdentity
-    ? (user?.user_metadata?.full_name
-        ? String(user.user_metadata.full_name).split(" ").map((p: string) => p[0]).slice(0, 2).join("").toUpperCase()
+    ? (user?.fullName
+        ? user.fullName.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase()
         : user?.email?.[0]?.toUpperCase() ?? "U")
     : null;
 

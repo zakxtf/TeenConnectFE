@@ -1,12 +1,14 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
+import { useEffect, useState, type FormEvent } from "react";
+import { useAuth } from "@/hooks/use-auth";
+import { googleOAuth } from "@/api/services/auth";
+import { buildGoogleAuthUrl, clearOAuthCallbackParams, parseOAuthCallback } from "@/lib/google-oauth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { ShieldCheck } from "lucide-react";
+import { ApiError } from "@/api/errors";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -20,25 +22,50 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const navigate = useNavigate();
+  const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    const { code } = parseOAuthCallback();
+    if (!code) return;
+
+    setLoading(true);
+    googleOAuth({ code, redirectUri: window.location.origin + "/login" })
+      .then(() => {
+        clearOAuthCallbackParams();
+        toast.success("Welcome back");
+        navigate({ to: "/" });
+      })
+      .catch((err) => {
+        clearOAuthCallbackParams();
+        toast.error(err instanceof ApiError ? err.message : "Google sign-in failed");
+      })
+      .finally(() => setLoading(false));
+  }, [navigate]);
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (error) return toast.error(error.message);
-    toast.success("Welcome back");
-    navigate({ to: "/" });
+    try {
+      await login(email, password);
+      toast.success("Welcome back");
+      navigate({ to: "/" });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Login failed");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const onGoogle = async () => {
-    const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-    if (result.error) return toast.error("Google sign-in failed");
-    if (result.redirected) return;
-    navigate({ to: "/" });
+  const onGoogle = () => {
+    const url = buildGoogleAuthUrl(window.location.origin + "/login");
+    if (!url) {
+      toast.error("Google sign-in is not configured");
+      return;
+    }
+    window.location.href = url;
   };
 
   return (
@@ -68,7 +95,9 @@ function LoginPage() {
         <div className="h-px flex-1 bg-border" /> or <div className="h-px flex-1 bg-border" />
       </div>
 
-      <Button variant="outline" onClick={onGoogle} className="w-full">Continue with Google</Button>
+      <Button variant="outline" onClick={onGoogle} className="w-full" disabled={loading}>
+        Continue with Google
+      </Button>
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         New to TeenConnect?{" "}

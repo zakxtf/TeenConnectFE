@@ -1,4 +1,5 @@
 import { apiConfig } from "@/api/config";
+import { getAccessToken } from "@/api/auth-token";
 import { ApiError, type ApiErrorCode } from "@/api/errors";
 import type { ApiErrorBody, ApiSuccessEnvelope } from "@/api/types";
 
@@ -80,6 +81,21 @@ function shouldRetry(status: number, attempt: number, maxRetries: number) {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const { refreshSession } = await import("@/api/services/auth");
+      const result = await refreshSession();
+      return result !== null;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const {
     method = "GET",
@@ -90,69 +106,82 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     retries = apiConfig.maxRetries,
   } = options;
 
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
+  let authRetried = false;
 
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
+  const execute = async (): Promise<T> => {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
 
-  if (auth && tokenProvider) {
-    const token = await tokenProvider();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
 
-  let lastError: ApiError | null = null;
+    if (auth) {
+      const token = tokenProvider ? await tokenProvider() : getAccessToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
 
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(buildUrl(path, params), {
-        method,
-        headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal,
-      });
+    let lastError: ApiError | null = null;
 
-      const json = await parseJsonSafe(res);
-
-      if (!res.ok) {
-        const errBody = json && typeof json === "object" ? (json as ApiErrorBody) : undefined;
-        const error = new ApiError(errBody?.message ?? res.statusText || "Request failed", {
-          status: res.status,
-          errorCode: mapStatusToErrorCode(res.status, errBody),
-          details: errBody?.details,
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(buildUrl(path, params), {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal,
         });
-        if (shouldRetry(res.status, attempt, retries)) {
-          lastError = error;
+
+        const json = await parseJsonSafe(res);
+
+        if (!res.ok) {
+          const errBody = json && typeof json === "object" ? (json as ApiErrorBody) : undefined;
+          const error = new ApiError(errBody?.message ?? res.statusText || "Request failed", {
+            status: res.status,
+            errorCode: mapStatusToErrorCode(res.status, errBody),
+            details: errBody?.details,
+          });
+
+          if (auth && res.status === 401 && !authRetried && !path.includes("/api/auth/")) {
+            authRetried = true;
+            const refreshed = await tryRefreshSession();
+            if (refreshed) return execute();
+          }
+
+          if (shouldRetry(res.status, attempt, retries)) {
+            lastError = error;
+            await sleep(apiConfig.retryDelayMs * (attempt + 1));
+            continue;
+          }
+          throw error;
+        }
+
+        if (json === null || json === "") {
+          return null as T;
+        }
+
+        return unwrapEnvelope<T>(json);
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+
+        const networkError = new ApiError(
+          err instanceof Error ? err.message : "Network request failed",
+          { status: 0, errorCode: "NETWORK" },
+        );
+
+        if (attempt < retries) {
+          lastError = networkError;
           await sleep(apiConfig.retryDelayMs * (attempt + 1));
           continue;
         }
-        throw error;
+        throw networkError;
       }
-
-      if (json === null || json === "") {
-        return null as T;
-      }
-
-      return unwrapEnvelope<T>(json);
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-      if (err instanceof DOMException && err.name === "AbortError") throw err;
-
-      const networkError = new ApiError(
-        err instanceof Error ? err.message : "Network request failed",
-        { status: 0, errorCode: "NETWORK" },
-      );
-
-      if (attempt < retries) {
-        lastError = networkError;
-        await sleep(apiConfig.retryDelayMs * (attempt + 1));
-        continue;
-      }
-      throw networkError;
     }
-  }
 
-  throw lastError ?? new ApiError("Request failed", { errorCode: "UNKNOWN" });
+    throw lastError ?? new ApiError("Request failed", { errorCode: "UNKNOWN" });
+  };
+
+  return execute();
 }

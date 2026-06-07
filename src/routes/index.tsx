@@ -51,7 +51,7 @@ function Dashboard() {
     : "Verification pending";
 
   const displayName = signedIn
-    ? (user?.user_metadata?.full_name?.split(" ")[0] ?? profile?.fullName?.split(" ")[0] ?? verification?.fullName?.split(" ")[0])
+    ? (user?.fullName?.split(" ")[0] ?? profile?.fullName?.split(" ")[0] ?? verification?.fullName?.split(" ")[0])
     : null;
 
   const featured = jobsData?.jobs ?? [];

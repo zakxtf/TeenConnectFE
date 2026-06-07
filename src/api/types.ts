@@ -127,6 +127,10 @@ export type SubmitVerificationRequest = {
   guardianConsent?: boolean;
   selfieImageUrl?: string;
   idDocumentImageUrl?: string;
+  companyName?: string;
+  companyRole?: string;
+  workEmail?: string;
+  businessRegNumber?: string;
 };
 
 export type ProfileUpdateRequest = {

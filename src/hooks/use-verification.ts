@@ -65,10 +65,7 @@ export function useVerification() {
     },
   });
 
-  const fullName =
-    (typeof user?.user_metadata?.full_name === "string" ? user.user_metadata.full_name : undefined) ??
-    (typeof user?.user_metadata?.fullName === "string" ? user.user_metadata.fullName : undefined) ??
-    "";
+  const fullName = user?.fullName ?? "";
 
   const verification = query.data
     ? mapApiVerificationToVerification(query.data, typeof fullName === "string" ? fullName : "")

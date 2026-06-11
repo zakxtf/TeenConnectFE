@@ -41,41 +41,30 @@ https://teenconnect-api-production.up.railway.app
 
 ## 3. Auth — How the Frontend Authenticates
 
-The frontend uses **Supabase Auth** (not your API) for login/signup/OAuth.
+The frontend uses the API for login, signup, refresh, logout, and Google OAuth.
 
 On every protected API call it sends:
 
 ```
-Authorization: Bearer <supabase_session.access_token>
+Authorization: Bearer <api_access_token>
 ```
 
 Implementation:
 - `src/components/ApiAuthProvider.tsx` — injects token
-- `src/hooks/use-auth.ts` — Supabase session
-- `src/integrations/supabase/client.ts` — Supabase client
+- `src/hooks/use-auth.ts` — API session state
+- `src/api/services/auth.ts` — auth endpoints
+- `src/api/auth-token.ts` — access/refresh token storage
 
-### Backend MUST do one of:
+### Backend MUST provide:
 
-**Option A (recommended):** Validate Supabase JWTs directly
-- Issuer: `https://ilntvwxrsedfhttihkuf.supabase.co/auth/v1`
-- Use Supabase JWT secret / JWKS to validate `access_token`
-- Map `sub` (user UUID) to internal user record
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/refresh`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
+- `POST /api/auth/oauth/google`
 
-**Option B:** Add token exchange endpoint
-```http
-POST /api/auth/session
-Authorization: Bearer <supabase_access_token>
-
-→ 200
-{
-  "success": true,
-  "data": {
-    "accessToken": "<your-api-jwt>",
-    "expiresAt": "2026-06-08T00:00:00Z"
-  }
-}
-```
-If you choose B, tell the frontend team — today it sends Supabase tokens directly.
+Auth responses must include an API-issued `accessToken`, `refreshToken`, and `user`.
 
 ### Auth error contract
 
@@ -350,7 +339,7 @@ type Profile = {
 };
 ```
 
-Create profile on first login if missing (from Supabase user metadata).
+Create profile on first login if missing from API user metadata.
 
 #### `PUT /api/me/profile`
 
@@ -523,7 +512,7 @@ Without seeded jobs, `/jobs` and dashboard show empty states.
 
 ---
 
-### 6.2 Supabase JWT validation — **CRITICAL**
+### 6.2 API JWT validation — **CRITICAL**
 
 See §3. Without this, all protected endpoints fail for real users.
 
@@ -640,7 +629,7 @@ Frontend currently derives stats from other endpoints; this is optional.
 P0 — Unblock product
   [ ] Return non-empty JSON from all existing endpoints
   [ ] Seed jobs + at least 1 test user flow worth of data
-  [ ] Validate Supabase JWT on protected routes
+  [ ] Validate API JWT on protected routes
   [ ] Implement GET /api/Verification/me + POST /api/Verification/requests properly
   [ ] Implement POST /api/Applications with 403/409 rules
   [ ] Implement GET/PUT /api/me/profile
@@ -663,7 +652,7 @@ P2 — Production hardening
 
 ## 9. Acceptance Tests (run against Railway deployment)
 
-Use a real Supabase test user token.
+Use a real API test user token.
 
 ```bash
 # Public — must return jobs
@@ -676,7 +665,7 @@ curl -H "Accept: application/json" \
 
 # Protected — must return profile with valid token
 curl -H "Accept: application/json" \
-  -H "Authorization: Bearer <SUPABASE_ACCESS_TOKEN>" \
+  -H "Authorization: Bearer <API_ACCESS_TOKEN>" \
   "https://teenconnect-api-production.up.railway.app/api/me/profile"
 ```
 
@@ -713,8 +702,7 @@ curl -H "Accept: application/json" \
 | Variable | Value |
 |----------|-------|
 | API URL | `https://teenconnect-api-production.up.railway.app` |
-| Supabase URL | `https://ilntvwxrsedfhttihkuf.supabase.co` |
-| Frontend env | `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+| Frontend env | `VITE_API_URL`, `VITE_GOOGLE_CLIENT_ID` |
 
 ---
 
@@ -724,12 +712,12 @@ curl -H "Accept: application/json" \
 You are completing the TeenConnect backend API (.NET on Railway).
 
 Read BACKEND_AGENT_HANDOFF.md in full. The React frontend is already migrated
-and calls /api/* endpoints with Supabase Bearer tokens.
+and calls /api/* endpoints with API Bearer tokens.
 
 Your priorities:
 1. Fix empty API responses
 2. Seed job data
-3. Wire Supabase JWT auth on protected endpoints
+3. Wire API JWT auth on protected endpoints
 4. Implement verification, applications, profile, messages per the contract
 5. Add file upload + employer verification fields
 6. Verify with the acceptance tests in §9

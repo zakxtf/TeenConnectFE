@@ -1,6 +1,6 @@
 /**
  * Production build config for Railway (Node.js + Nitro).
- * Local dev continues to use vite.config.ts (Lovable / Cloudflare).
+ * Local dev continues to use vite.config.ts.
  */
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import tailwindcss from "@tailwindcss/vite";

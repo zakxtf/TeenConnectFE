@@ -40,6 +40,8 @@ export function AgeVerificationDialog() {
   const [fullName, setFullName] = useState("");
   const [country, setCountry] = useState("US");
   const [idNumber, setIdNumber] = useState("");
+  const [idDocumentFile, setIdDocumentFile] = useState<File | null>(null);
+  const [idDocumentPreview, setIdDocumentPreview] = useState("");
   const [selfieFile, setSelfieFile] = useState<File | null>(null);
   const [selfiePreview, setSelfiePreview] = useState("");
   const [agree, setAgree] = useState(false);
@@ -57,6 +59,7 @@ export function AgeVerificationDialog() {
   const [businessRegNumber, setBusinessRegNumber] = useState("");
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const idFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!verification?.isVerified && verification?.status !== "pending_review") {
@@ -74,6 +77,18 @@ export function AgeVerificationDialog() {
     return () => window.removeEventListener(OPEN_EVENT, handler);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (idDocumentPreview) URL.revokeObjectURL(idDocumentPreview);
+    };
+  }, [idDocumentPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (selfiePreview) URL.revokeObjectURL(selfiePreview);
+    };
+  }, [selfiePreview]);
+
   const dismiss = () => {
     try {
       sessionStorage.setItem(DISMISS_KEY, "1");
@@ -89,22 +104,27 @@ export function AgeVerificationDialog() {
   const needsGuardian = role === "employee" && age >= 14 && age < 16;
 
   const empStep1Valid = fullName.trim().length >= 2 && !!dob && !tooYoung && !tooOld;
-  const empStep2Valid = validIdFormat(idNumber) && !!selfieFile && !!country;
+  const empStep2Valid = validIdFormat(idNumber) && !!idDocumentFile && !!selfieFile && !!country;
   const empStep3Valid = agree && agreeGuidelines && (!needsGuardian || (consent && guardianName.trim().length >= 2 && /.+@.+\..+/.test(guardianEmail)));
 
   const empr1Valid = fullName.trim().length >= 2 && companyName.trim().length >= 2 && companyRole.trim().length >= 2 && /.+@.+\..+/.test(workEmail);
-  const empr2Valid = validIdFormat(idNumber) && !!selfieFile && !!country && businessRegNumber.trim().length >= 4;
+  const empr2Valid = validIdFormat(idNumber) && !!idDocumentFile && !!selfieFile && !!country && businessRegNumber.trim().length >= 4;
   const empr3Valid = agree && agreeGuidelines;
 
-  const handleFile = (f?: File | null) => {
+  const handleFile = (
+    f: File | null | undefined,
+    setFile: (file: File | null) => void,
+    setPreview: (preview: string) => void,
+    currentPreview: string,
+  ) => {
     if (!f) return;
     if (f.size > 4 * 1024 * 1024) {
       toast.error("Image must be 4 MB or smaller.");
       return;
     }
-    if (selfiePreview) URL.revokeObjectURL(selfiePreview);
-    setSelfieFile(f);
-    setSelfiePreview(URL.createObjectURL(f));
+    if (currentPreview) URL.revokeObjectURL(currentPreview);
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
   };
 
   const submit = async () => {
@@ -112,12 +132,12 @@ export function AgeVerificationDialog() {
     if (role === "employee" && !(empStep1Valid && empStep2Valid && empStep3Valid)) return;
     if (role === "employer" && !(empr1Valid && empr2Valid && empr3Valid)) return;
 
-    if (!selfieFile) return;
+    if (!idDocumentFile || !selfieFile) return;
 
     try {
       const [selfieUpload, idUpload] = await Promise.all([
         uploadVerificationImage(selfieFile, "selfie"),
-        uploadVerificationImage(selfieFile, "id_document"),
+        uploadVerificationImage(idDocumentFile, "id_document"),
       ]);
 
       await submitVerification({
@@ -318,8 +338,43 @@ export function AgeVerificationDialog() {
             )}
 
             <div className="space-y-2">
+              <Label>Photo of your ID</Label>
+              <input ref={idFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleFile(e.target.files?.[0], setIdDocumentFile, setIdDocumentPreview, idDocumentPreview)} />
+              {idDocumentPreview ? (
+                <div className="flex items-center gap-3 rounded-md border bg-muted/40 p-3">
+                  <img src={idDocumentPreview} alt="ID document preview" className="h-20 w-28 rounded-md object-cover" />
+                  <div className="flex-1 text-sm">
+                    <p className="font-medium text-foreground">ID photo attached</p>
+                    <p className="text-xs text-muted-foreground">Make sure the ID number and name are readable.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (idDocumentPreview) URL.revokeObjectURL(idDocumentPreview);
+                        setIdDocumentFile(null);
+                        setIdDocumentPreview("");
+                      }}
+                      className="mt-1 text-xs text-primary underline"
+                    >
+                      Replace
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => idFileRef.current?.click()}
+                  className="flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed border-input bg-muted/30 px-4 py-8 text-sm text-muted-foreground transition hover:border-primary hover:text-foreground"
+                >
+                  <Upload className="h-5 w-5" />
+                  <span>Tap to upload a photo of your ID</span>
+                  <span className="text-xs">JPG or PNG, up to 4 MB</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
               <Label>Selfie holding your ID</Label>
-              <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => handleFile(e.target.files?.[0])} />
+              <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => handleFile(e.target.files?.[0], setSelfieFile, setSelfiePreview, selfiePreview)} />
               {selfiePreview ? (
                 <div className="flex items-center gap-3 rounded-md border bg-muted/40 p-3">
                   <img src={selfiePreview} alt="Verification selfie preview" className="h-20 w-20 rounded-md object-cover" />

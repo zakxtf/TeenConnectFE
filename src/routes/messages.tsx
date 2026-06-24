@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Send, ShieldCheck, Paperclip, Flag, AlertCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useConversations, useConversationMessages, useSendMessage } from "@/hooks/use-messages";
 import { useAuth } from "@/hooks/use-auth";
@@ -27,7 +27,7 @@ function formatMessageTime(createdAt: string) {
 function Messages() {
   const { session } = useAuth();
   const { data: conversationsData, isLoading: loadingConversations, isError, refetch } = useConversations();
-  const conversations = conversationsData?.items ?? [];
+  const conversations = useMemo(() => conversationsData?.items ?? [], [conversationsData?.items]);
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {

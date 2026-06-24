@@ -11,7 +11,9 @@ const listeners = new Set<TokenListener>();
 
 export function subscribeTokens(listener: TokenListener) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function notify() {
